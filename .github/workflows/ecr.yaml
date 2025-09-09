@@ -1,0 +1,75 @@
+name: "Terraform Deploy Workflow"
+
+on:
+  pull_request:
+    paths:
+      - "modules/**"
+      - "tests/**"
+
+env:
+  TF_VERSION: "1.12"
+  AWS_REGION: "us-east-1"
+  AWS_SHS_ACCOUNT_ID: "932930472067" 
+  AWS_ROLE_NAME: "GitHubActionsOIDCRole"
+  DIRECTORY_NAME: ecr
+  TF_STATE_BUCKET: "ak12-sharedservices-dev-s3-terraform"
+  TF_STATE_KEY: "terraform/test.state"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: tests/${{ env.DIRECTORY_NAME }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v2
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_SHS_ACCOUNT_ID }}:role/${{ env.AWS_ROLE_NAME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Create Terraform backend config
+        run: |
+          cat > backend.tf <<EOF
+          terraform {
+            backend "s3" {
+              bucket  = "${{ env.TF_STATE_BUCKET }}"
+              key     = "${{ env.TF_STATE_KEY }}"
+              region  = "${{ env.AWS_REGION }}"
+              encrypt = true
+            }
+          }
+          EOF
+      - name: Terraform Init
+        id: init
+        run: terraform init
+
+      - name: Terraform Validate
+        id: validate
+        run: terraform validate
+
+      - name: Terraform Plan
+        run: |
+          terraform plan -out=tfplan
+      - name: Terraform Apply
+        run: |
+          echo "🚀 Starting Terraform deployment..."
+          terraform apply -auto-approve tfplan
+      - name: Terraform Destroy
+        run: |
+          echo "🚀 Starting Terraform destruction..."
+          terraform destroy -auto-approve
